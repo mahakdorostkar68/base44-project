@@ -1,0 +1,80 @@
+name: aurelia
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: aurelia
+      POSTGRES_PASSWORD: aurelia_dev_password
+      POSTGRES_DB: aurelia
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aurelia -d aurelia"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: on-failure
+
+  api:
+    image: node:22
+    working_dir: /workspace/api
+    volumes:
+      - ${BASE44_PROJECT_ROOT}:/workspace
+      - api_node_modules:/workspace/api/node_modules
+    environment:
+      - PORT=4000
+      - DATABASE_URL=postgres://aurelia:aurelia_dev_password@db:5432/aurelia
+      - AUTH_SECRET=${AUTH_SECRET:-aurelia-development-secret}
+      - BASE44_PREVIEW_MODE
+    command:
+      - sh
+      - -ec
+      - npm install --no-audit --no-fund && exec node --watch src/index.js
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - node -e "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 4s
+      retries: 12
+      start_period: 45s
+    restart: on-failure
+
+  web:
+    image: node:22
+    working_dir: /workspace/web
+    volumes:
+      - ${BASE44_PROJECT_ROOT}:/workspace
+      - web_node_modules:/workspace/web/node_modules
+    environment:
+      - API_PROXY_TARGET=http://api:4000
+      - BASE44_PREVIEW_MODE
+      - BASE44_SANDBOX_HOST_DOMAIN
+      - __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS
+    ports:
+      - "3000:3000"
+    command:
+      - sh
+      - -ec
+      - npm install --no-audit --no-fund && exec npx vite --host 0.0.0.0 --port 3000
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - node -e "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 4s
+      retries: 12
+      start_period: 60s
+    restart: on-failure
+
+volumes:
+  pgdata:
+  api_node_modules:
+  web_node_modules:
